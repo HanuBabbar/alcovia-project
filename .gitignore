@@ -1,0 +1,8 @@
+target/
+actions_log.jsonl
+*.log
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
