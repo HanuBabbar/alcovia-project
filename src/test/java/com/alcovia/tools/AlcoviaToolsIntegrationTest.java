@@ -55,6 +55,19 @@ class AlcoviaToolsIntegrationTest {
     }
 
     @Test
+    void healthEndpointReturnsUp() throws Exception {
+        HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(url("/health")))
+                .GET()
+                .build();
+        HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+        assertThat(resp.statusCode()).isEqualTo(200);
+        JsonNode json = objectMapper.readTree(resp.body());
+        assertThat(json.path("ok").asBoolean()).isTrue();
+        assertThat(json.path("data").path("status").asString()).isEqualTo("up");
+    }
+
+    @Test
     void getToolsReturnsAllEightSchemasWithSafetyGuidance() throws Exception {
         HttpRequest req = HttpRequest.newBuilder()
                 .uri(URI.create(url("/tools")))

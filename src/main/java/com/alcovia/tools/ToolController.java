@@ -27,6 +27,11 @@ public class ToolController {
         this.dataStore = dataStore;
     }
 
+    @GetMapping("/health")
+    public ResponseEntity<Map<String, Object>> health() {
+        return ResponseEntity.ok(ok(Map.of("status", "up")));
+    }
+
     @GetMapping("/tools")
     public List<Map<String, Object>> getTools() {
         return toolRegistry.listTools();

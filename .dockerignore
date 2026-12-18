@@ -1,0 +1,6 @@
+target/
+.git/
+actions_log.jsonl
+*.log
+.idea/
+.vscode/
