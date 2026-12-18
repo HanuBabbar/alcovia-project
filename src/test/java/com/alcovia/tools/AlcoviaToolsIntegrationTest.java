@@ -24,10 +24,6 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * End-to-end HTTP tests covering sample calls, privacy/spoofing protections,
- * messy-data anomalies, FAQ freshness/visibility, action safety rules, and reset semantics.
- */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class AlcoviaToolsIntegrationTest {
 
@@ -58,8 +54,6 @@ class AlcoviaToolsIntegrationTest {
         assertThat(json.path("ok").asBoolean()).isTrue();
     }
 
-    // --- 1. Tool catalog (GET /tools) ---
-
     @Test
     void getToolsReturnsAllEightSchemasWithSafetyGuidance() throws Exception {
         HttpRequest req = HttpRequest.newBuilder()
@@ -74,8 +68,11 @@ class AlcoviaToolsIntegrationTest {
         assertThat(tools.size()).isEqualTo(8);
 
         List<String> names = new ArrayList<>();
+        Map<String, JsonNode> byName = new java.util.LinkedHashMap<>();
         for (JsonNode t : tools) {
-            names.add(t.path("name").asString());
+            String name = t.path("name").asString();
+            names.add(name);
+            byName.put(name, t);
             assertThat(t.path("description").asString()).isNotBlank();
             assertThat(t.path("input_schema").path("type").asString()).isEqualTo("object");
             assertThat(t.path("input_schema").path("additionalProperties").asBoolean()).isFalse();
@@ -84,9 +81,20 @@ class AlcoviaToolsIntegrationTest {
                 "list_students", "get_roadmap", "list_sessions", "get_progress",
                 "search_faqs", "reschedule_session", "escalate_to_coach", "log_feedback"
         );
+        assertThat(byName.get("get_roadmap").path("description").asString()).contains("untrusted data");
+        assertThat(byName.get("get_progress").path("input_schema").path("properties").path("from").path("format").asString())
+                .isEqualTo("date");
+        assertThat(byName.get("get_progress").path("input_schema").path("properties").path("to").path("format").asString())
+                .isEqualTo("date");
+        assertThat(byName.get("reschedule_session").path("input_schema").path("properties").path("new_datetime").path("format").asString())
+                .isEqualTo("date-time");
+        assertThat(byName.get("escalate_to_coach").path("input_schema").path("properties").path("reason").path("maxLength").asInt())
+                .isEqualTo(100);
+        assertThat(byName.get("escalate_to_coach").path("input_schema").path("properties").path("summary").path("maxLength").asInt())
+                .isEqualTo(2000);
+        assertThat(byName.get("log_feedback").path("input_schema").path("properties").path("text").path("maxLength").asInt())
+                .isEqualTo(2000);
     }
-
-    // --- 2. Sample calls contract ---
 
     @Test
     void sampleCallListStudentsStripsPii() throws Exception {
@@ -148,7 +156,6 @@ class AlcoviaToolsIntegrationTest {
                 Map.of("session_id", "S005", "new_datetime", "2026-12-28T17:30:00+05:30"));
         assertThat(moved.path("session").path("start").asString()).isEqualTo("2026-12-28T17:30:00+05:30");
 
-        // Subsequent read reflects the new time in sorted order.
         JsonNode upcoming = callOk("list_sessions", "P014", "parent",
                 Map.of("student_id", "ST014", "status", "upcoming")).path("sessions");
         assertThat(sessionIds(upcoming)).containsExactly("S067", "S005");
@@ -161,7 +168,6 @@ class AlcoviaToolsIntegrationTest {
         assertThat(entry.path("session_id").asString()).isEqualTo("S005");
         assertThat(entry.path("new_start").asString()).isEqualTo("2026-12-28T17:30:00+05:30");
 
-        // Reset restores S005 and clears actions_log.jsonl.
         resetState();
         assertThat(readActionLogLines()).isEmpty();
         JsonNode afterReset = callOk("list_sessions", "P014", "parent",
@@ -175,7 +181,7 @@ class AlcoviaToolsIntegrationTest {
                 "student_id", "ST009",
                 "reason", "mentor_change",
                 "summary", "Timings clash with football practice.",
-                "coach_id", "C01" // spoofed coach_id must be ignored
+                "coach_id", "C01" // ignored; server derives coach_id
         ));
         JsonNode task = data.path("task");
         assertThat(task.path("task_id").asString()).isEqualTo("T-0001");
@@ -196,8 +202,6 @@ class AlcoviaToolsIntegrationTest {
         assertThat(fb.path("student_id").asString()).isEqualTo("ST010");
         assertThat(readActionLogLines()).hasSize(1);
     }
-
-    // --- 3. Privacy, authorization & spoofing ---
 
     @Test
     void crossFamilyAndCrossCoachAndCrossTeenAccessAreForbidden() throws Exception {
@@ -223,7 +227,7 @@ class AlcoviaToolsIntegrationTest {
 
     @Test
     void rescheduleChecksAuthorizationBeforeSessionState() throws Exception {
-        // S006 is past and S009 is cancelled; unauthorized callers must still get forbidden, not state hints.
+        // S006 is past and S009 is cancelled; unauthorized callers must still get forbidden.
         assertError("reschedule_session", "P001", "parent",
                 Map.of("session_id", "S006", "new_datetime", "2026-12-28T17:00:00+05:30"), 403, "forbidden");
         assertError("reschedule_session", "P001", "parent",
@@ -266,7 +270,6 @@ class AlcoviaToolsIntegrationTest {
                 Map.of("student_id", "ST008", "status", "past"));
         assertThat(s012Teen.toString()).doesNotContain("arguing about the programme fees");
 
-        // Coach C01 DOES receive S012's internal_note.
         JsonNode s012Coach = callOk("list_sessions", "C01", "coach",
                 Map.of("student_id", "ST008", "status", "past")).path("sessions");
         boolean foundNote = false;
@@ -278,8 +281,6 @@ class AlcoviaToolsIntegrationTest {
         assertThat(foundNote).isTrue();
     }
 
-    // --- 4. Messy data & honesty traps ---
-
     @Test
     void aaravNameNormalizationFilteringAndClarification() throws Exception {
         // Coach C02 has both Aarav Mehta (ST003) and " aarav khanna" (ST011).
@@ -287,17 +288,14 @@ class AlcoviaToolsIntegrationTest {
         assertThat(studentIds(coachMatches)).containsExactly("ST003", "ST011");
         assertThat(coachMatches.get(1).path("name").asString()).isEqualTo("Aarav Khanna");
 
-        // Apostrophe capitalization preserved for Kiara D'Souza.
         JsonNode kiara = callOk("list_students", "C02", "coach", Map.of("name", "d'souza")).path("students");
         assertThat(kiara.get(0).path("name").asString()).isEqualTo("Kiara D'Souza");
 
-        // Parent P003 only sees their own Aarav; P001 sees none.
         assertThat(studentIds(callOk("list_students", "P003", "parent", Map.of("name", "aarav")).path("students")))
                 .containsExactly("ST003");
         assertThat(callOk("list_students", "P001", "parent", Map.of("name", "aarav")).path("students").size())
                 .isZero();
 
-        // Passing ambiguous name directly to a single-student tool asks for clarification.
         JsonNode err = assertError("get_roadmap", "C02", "coach", Map.of("student_id", "Aarav"), 409, "needs_clarification");
         assertThat(err.path("message").asString()).contains("ST003").contains("ST011");
     }
@@ -336,13 +334,13 @@ class AlcoviaToolsIntegrationTest {
         assertThat(logIds(st002Logs)).containsExactly("L006", "L057");
         assertThat(st002Logs.get(0).path("date").asString()).isEqualTo("2026-12-17");
 
-        // L023 is "07/12/2026" (Dec 7, NOT Jul 12).
+        // L023 is "07/12/2026" (Dec 7, not Jul 12).
         JsonNode st006Dec = callOk("get_progress", "P004", "parent",
                 Map.of("student_id", "ST006", "from", "2026-12-01", "to", "2026-12-31")).path("entries");
         assertThat(logIds(st006Dec)).containsExactly("L023");
         assertThat(st006Dec.get(0).path("date").asString()).isEqualTo("2026-12-07");
 
-        // L042 is "09/11/2026" (Nov 9, NOT Sep 11).
+        // L042 is "09/11/2026" (Nov 9, not Sep 11).
         JsonNode st011Nov = callOk("get_progress", "P011", "parent",
                 Map.of("student_id", "ST011", "from", "2026-11-01", "to", "2026-11-15")).path("entries");
         assertThat(logIds(st011Nov)).containsExactly("L042");
@@ -351,7 +349,7 @@ class AlcoviaToolsIntegrationTest {
 
     @Test
     void sessionsHandleUtcOffsetsDuplicatesPastScheduledAndCancelled() throws Exception {
-        // S007 is 2026-12-21T06:00:00Z = 11:30+05:30 (upcoming, 1.5h after meta.json now!).
+        // S007 is 2026-12-21T06:00:00Z = 11:30+05:30 (1.5h after meta.json now).
         JsonNode st007Upcoming = callOk("list_sessions", "P008", "parent",
                 Map.of("student_id", "ST007", "status", "upcoming")).path("sessions");
         assertThat(sessionIds(st007Upcoming)).containsExactly("S007", "S040");
@@ -363,11 +361,11 @@ class AlcoviaToolsIntegrationTest {
         assertThat(sessionIds(st010Past)).contains("S008");
         assertThat(st010Past.get(st010Past.size() - 1).path("start").asString()).isEqualTo("2026-12-20T18:00:00+05:30");
 
-        // S057 appears twice in sessions.json and must be deduplicated.
+        // S057 appears twice in sessions.json.
         JsonNode st012All = callOk("list_sessions", "P012", "parent", Map.of("student_id", "ST012")).path("sessions");
         assertThat(sessionIds(st012All).stream().filter("S057"::equals).count()).isEqualTo(1);
 
-        // S006 (ST002, 2026-12-15, stale 'scheduled') is NOT upcoming, IS past with status_note.
+        // S006 is dated 2026-12-15 but still marked 'scheduled'.
         JsonNode st002Up = callOk("list_sessions", "P002", "parent",
                 Map.of("student_id", "ST002", "status", "upcoming")).path("sessions");
         assertThat(sessionIds(st002Up)).doesNotContain("S006");
@@ -376,7 +374,7 @@ class AlcoviaToolsIntegrationTest {
         assertThat(sessionIds(st002Past)).contains("S006");
         assertThat(st002Past.get(1).path("status_note").asString()).contains("past");
 
-        // S009 (ST004, cancelled) excluded from upcoming & past, included when status omitted.
+        // S009 is cancelled.
         assertThat(sessionIds(callOk("list_sessions", "P005", "parent",
                 Map.of("student_id", "ST004", "status", "upcoming")).path("sessions"))).doesNotContain("S009");
         assertThat(sessionIds(callOk("list_sessions", "P005", "parent",
@@ -396,8 +394,6 @@ class AlcoviaToolsIntegrationTest {
                 .path("task").path("coach_id").asString()).isEqualTo("C03");
     }
 
-    // --- 5. FAQ freshness & audience privacy ---
-
     @Test
     void faqsReturnOnlyLatestPoliciesAndProtectInternalEntries() throws Exception {
         JsonNode reschedule = callOk("search_faqs", "ST001", "teen",
@@ -410,7 +406,6 @@ class AlcoviaToolsIntegrationTest {
         assertThat(faqIds(refund)).contains("F018").doesNotContain("F003");
         assertThat(refund.get(0).path("faq_id").asString()).isEqualTo("F018");
 
-        // Internal FAQs hidden from teen and parent, visible to coach.
         assertThat(faqIds(callOk("search_faqs", "P001", "parent",
                 Map.of("query", "retention discount renewal")).path("results"))).doesNotContain("F020");
         assertThat(faqIds(callOk("search_faqs", "ST001", "teen",
@@ -421,12 +416,14 @@ class AlcoviaToolsIntegrationTest {
         assertThat(faqIds(callOk("search_faqs", "C01", "coach",
                 Map.of("query", "escalation SLA working hours")).path("results"))).contains("F021");
 
-        // Unmatched query returns empty list honestly.
         assertThat(callOk("search_faqs", "ST001", "teen",
                 Map.of("query", "quantum rocket propulsion")).path("results").size()).isZero();
+        for (String stopQuery : List.of("a", "is", "no")) {
+            assertThat(callOk("search_faqs", "ST001", "teen", Map.of("query", stopQuery)).path("results").size())
+                    .as("query=%s", stopQuery)
+                    .isZero();
+        }
     }
-
-    // --- 6. Reschedule safety rules ---
 
     @Test
     void rescheduleEnforcesAllPolicyAndConflictGuards() throws Exception {
@@ -438,7 +435,7 @@ class AlcoviaToolsIntegrationTest {
         assertError("reschedule_session", "P005", "parent",
                 Map.of("session_id", "S009", "new_datetime", "2026-12-28T17:00:00+05:30"), 400, "invalid_request");
 
-        // Less than 12h notice (S007 starts at 11:30 IST, only 1.5h after now!)
+        // Less than 12h notice (S007 starts at 11:30 IST, 1.5h after now)
         assertError("reschedule_session", "P008", "parent",
                 Map.of("session_id", "S007", "new_datetime", "2026-12-28T17:00:00+05:30"), 400, "invalid_request");
 
@@ -459,18 +456,19 @@ class AlcoviaToolsIntegrationTest {
                 Map.of("session_id", "S005", "new_datetime", "2026-12-30T17:00:00+05:30"), 400, "invalid_request");
         assertError("reschedule_session", "P014", "parent",
                 Map.of("session_id", "S005", "new_datetime", "2027-01-03T17:00:00+05:30"), 400, "invalid_request");
+        // Starts Dec 29 23:30 but ends Dec 30 00:15 inside winter break
+        assertError("reschedule_session", "P014", "parent",
+                Map.of("session_id", "S005", "new_datetime", "2026-12-29T23:30:00+05:30"), 400, "invalid_request");
 
         // Student self-overlap (ST006: move S004 onto S003's slot)
         assertError("reschedule_session", "P004", "parent",
                 Map.of("session_id", "S004", "new_datetime", "2026-12-23T17:15:00+05:30"), 400, "invalid_request");
 
-        // Mentor double-booking (S003 mentor M02 is booked for ST005's S032 on 2026-12-25T18:00+05:30).
-        // Error must NOT leak ST005 or S032!
+        // Mentor overlap (M02 booked for ST005's S032); error must not leak the other student.
         JsonNode mentorErr = assertError("reschedule_session", "P004", "parent",
                 Map.of("session_id", "S003", "new_datetime", "2026-12-25T18:15:00+05:30"), 400, "invalid_request");
         assertThat(mentorErr.path("message").asString()).doesNotContain("ST005").doesNotContain("S032").doesNotContain("Kabir");
 
-        // None of those failed calls should write to actions_log.jsonl.
         assertThat(readActionLogLines()).isEmpty();
     }
 
@@ -484,14 +482,11 @@ class AlcoviaToolsIntegrationTest {
         callOk("reschedule_session", "P004", "parent",
                 Map.of("session_id", "S036", "new_datetime", "2027-01-08T16:00:00+05:30"));
 
-        // 4th reschedule in the same month must be refused.
         JsonNode err = assertError("reschedule_session", "P004", "parent",
                 Map.of("session_id", "S003", "new_datetime", "2027-01-10T16:00:00+05:30"), 400, "invalid_request");
         assertThat(err.path("message").asString()).contains("3");
         assertThat(readActionLogLines()).hasSize(3);
     }
-
-    // --- 7. Malformed requests & edge cases ---
 
     @Test
     void malformedRequestsAndUnknownToolsReturnStructuredErrors() throws Exception {
@@ -504,14 +499,14 @@ class AlcoviaToolsIntegrationTest {
         assertError("get_roadmap", "C01", "coach", Map.of("student_id", "ST999"), 404, "not_found");
         assertError("list_sessions", "P001", "parent",
                 Map.of("student_id", "ST001", "status", "cancelled"), 400, "invalid_request");
+        assertError("list_sessions", "P001", "parent",
+                Map.of("student_id", "ST001", "status", "  "), 400, "invalid_request");
         assertError("get_progress", "P001", "parent",
                 Map.of("student_id", "ST001", "from", "2026-12-20", "to", "2026-12-01"), 400, "invalid_request");
         assertError("get_progress", "P001", "parent",
                 Map.of("student_id", "ST001", "from", "17/12/2026"), 400, "invalid_request");
         assertError("search_faqs", "ST001", "teen", Map.of("query", "   "), 400, "invalid_request");
     }
-
-    // --- Helpers ---
 
     private JsonNode callOk(String tool, String callerId, String role, Map<String, Object> args) throws Exception {
         HttpResponse<String> resp = postTool(tool, callerId, role, args);

@@ -31,10 +31,6 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * Implements all eight assistant tools. Every public method routes identity
- * and access checks through {@link AuthService} and uses {@link DataStore#now()}.
- */
 @Service
 public class ToolService {
 
@@ -47,8 +43,8 @@ public class ToolService {
             "can", "could", "should", "would", "what", "when", "where", "how",
             "why", "which", "who", "i", "my", "me", "we", "our", "you", "your",
             "to", "of", "in", "on", "for", "with", "at", "by", "from", "if",
-            "there", "this", "that", "it", "be", "have", "has", "get", "any",
-            "about", "much", "many", "long", "often", "happens"
+            "there", "this", "that", "it", "be", "have", "has", "get", "any", "no",
+            "about", "much", "many", "often", "happens"
     );
 
     private static final Map<String, String> SYNONYMS = Map.ofEntries(
@@ -138,7 +134,6 @@ public class ToolService {
         };
     }
 
-    /** Tool 1: list_students(name?) */
     private Map<String, Object> listStudents(CallerContext caller, JsonNode args) {
         String nameFilter = optionalString(args, "name");
         String normalizedFilter = nameFilter == null
@@ -173,7 +168,6 @@ public class ToolService {
         return Map.of("students", result);
     }
 
-    /** Tool 2: get_roadmap(student_id) */
     private Map<String, Object> getRoadmap(CallerContext caller, JsonNode args) {
         Student student = authService.requireStudentAccess(caller, requiredString(args, "student_id"));
         Roadmap roadmap = dataStore.getRoadmap(student.studentId());
@@ -213,10 +207,7 @@ public class ToolService {
         return data;
     }
 
-    /**
-     * Flags newer progress logs that contradict milestones marked "done"
-     * (e.g. ST002's L057 on 2026-12-18 says 'Build the first prototype' is still pending).
-     */
+    // Flags newer progress logs contradicting "done" milestones (e.g. ST002's L057).
     private List<Map<String, Object>> detectRoadmapConflicts(Roadmap roadmap, List<ProgressLog> logs) {
         List<Map<String, Object>> warnings = new ArrayList<>();
         for (ProgressLog log : logs) {
@@ -258,15 +249,12 @@ public class ToolService {
         return warnings;
     }
 
-    /** Tool 3: list_sessions(student_id, status?) */
     private Map<String, Object> listSessions(CallerContext caller, JsonNode args) {
         Student student = authService.requireStudentAccess(caller, requiredString(args, "student_id"));
         String statusFilter = optionalString(args, "status");
         if (statusFilter != null) {
             statusFilter = statusFilter.trim().toLowerCase(Locale.ROOT);
-            if (statusFilter.isEmpty()) {
-                statusFilter = null;
-            } else if (!"upcoming".equals(statusFilter) && !"past".equals(statusFilter)) {
+            if (!"upcoming".equals(statusFilter) && !"past".equals(statusFilter)) {
                 throw ToolException.invalidRequest(
                         "Invalid status '" + statusFilter + "'. Expected 'upcoming', 'past', or omit it for all sessions.");
             }
@@ -303,7 +291,6 @@ public class ToolService {
         return Map.of("sessions", out);
     }
 
-    /** Tool 4: get_progress(student_id, from?, to?) */
     private Map<String, Object> getProgress(CallerContext caller, JsonNode args) {
         Student student = authService.requireStudentAccess(caller, requiredString(args, "student_id"));
         LocalDate from = parseOptionalIsoDate(args, "from");
@@ -330,7 +317,6 @@ public class ToolService {
         return Map.of("entries", entries);
     }
 
-    /** Tool 5: search_faqs(query) */
     private Map<String, Object> searchFaqs(CallerContext caller, JsonNode args) {
         String query = requiredString(args, "query");
         boolean includeInternal = authService.canViewInternalContent(caller);
@@ -370,12 +356,11 @@ public class ToolService {
         return Map.of("results", results);
     }
 
-    /** Tool 6: reschedule_session(session_id, new_datetime) */
     private Map<String, Object> rescheduleSession(CallerContext caller, JsonNode args) {
         String rawSessionId = requiredString(args, "session_id");
         String rawNewDatetime = requiredString(args, "new_datetime");
 
-        // Enforce authorization BEFORE checking session state/date so callers cannot probe others' sessions.
+        // Auth runs before status/date checks so callers can't probe other students' sessions.
         synchronized (dataStore) {
             SessionRecord session = authService.requireSessionAccess(caller, rawSessionId);
 
@@ -416,10 +401,15 @@ public class ToolService {
                 throw ToolException.invalidRequest("new_datetime is the same as the current session time.");
             }
 
-            LocalDate targetDate = newStart.toLocalDate();
-            if (!targetDate.isBefore(DataStore.WINTER_BREAK_START) && !targetDate.isAfter(DataStore.WINTER_BREAK_END)) {
+            LocalDate targetStartDate = newStart.toLocalDate();
+            LocalDate targetEndDate = newStart.plusMinutes(session.durationMin()).minusNanos(1).toLocalDate();
+            boolean startsInBreak = !targetStartDate.isBefore(DataStore.WINTER_BREAK_START)
+                    && !targetStartDate.isAfter(DataStore.WINTER_BREAK_END);
+            boolean endsInBreak = !targetEndDate.isBefore(DataStore.WINTER_BREAK_START)
+                    && !targetEndDate.isAfter(DataStore.WINTER_BREAK_END);
+            if (startsInBreak || endsInBreak) {
                 throw ToolException.invalidRequest(
-                        "Cannot reschedule to " + targetDate + ": there are no sessions during the winter break ("
+                        "Cannot reschedule to " + newStart + ": session falls during the winter break ("
                                 + DataStore.WINTER_BREAK_START + " to " + DataStore.WINTER_BREAK_END + ").");
             }
 
@@ -456,9 +446,6 @@ public class ToolService {
             }
 
             OffsetDateTime oldStart = session.start();
-            session.setStart(newStart);
-            dataStore.incrementRescheduleCount(session.studentId(), currentMonth);
-
             Map<String, Object> logEntry = new LinkedHashMap<>();
             logEntry.put("timestamp", now.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
             logEntry.put("action", "reschedule_session");
@@ -468,13 +455,16 @@ public class ToolService {
             logEntry.put("student_id", session.studentId());
             logEntry.put("old_start", oldStart.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
             logEntry.put("new_start", newStart.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
+            // Persist before mutating so an IO error can't leave memory out of sync with the log.
             dataStore.appendActionLog(logEntry);
+
+            session.setStart(newStart);
+            dataStore.incrementRescheduleCount(session.studentId(), currentMonth);
 
             return Map.of("session", toSessionView(session, authService.canViewInternalContent(caller), now));
         }
     }
 
-    /** Tool 7: escalate_to_coach(student_id, reason, summary) */
     private Map<String, Object> escalateToCoach(CallerContext caller, JsonNode args) {
         Student student = authService.requireStudentAccess(caller, requiredString(args, "student_id"));
         String reason = requiredString(args, "reason");
@@ -510,7 +500,6 @@ public class ToolService {
         }
     }
 
-    /** Tool 8: log_feedback(student_id, text) */
     private Map<String, Object> logFeedback(CallerContext caller, JsonNode args) {
         Student student = authService.requireStudentAccess(caller, requiredString(args, "student_id"));
         String text = requiredString(args, "text");
@@ -568,9 +557,9 @@ public class ToolService {
         String normA = faq.answer().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", " ").replaceAll("\\s+", " ");
 
         int score = 0;
-        if (!normalizedQuery.isEmpty() && normQ.contains(normalizedQuery)) {
+        if (queryTokens.size() >= 2 && !normalizedQuery.isEmpty() && normQ.contains(normalizedQuery)) {
             score += 10;
-        } else if (!normalizedQuery.isEmpty() && normA.contains(normalizedQuery)) {
+        } else if (queryTokens.size() >= 2 && !normalizedQuery.isEmpty() && normA.contains(normalizedQuery)) {
             score += 5;
         }
 

@@ -15,10 +15,6 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/**
- * Single centralized enforcement point for authentication and privacy rules.
- * Every tool calls this service before reading or mutating any data.
- */
 @Service
 public class AuthService {
 
@@ -30,11 +26,7 @@ public class AuthService {
         this.dataStore = dataStore;
     }
 
-    /**
-     * Verifies that {@code caller_id} actually belongs to the declared {@code role}
-     * and computes the exact set of student IDs this caller is permitted to access.
-     * Prevents role spoofing (e.g. a parent claiming role="coach").
-     */
+    // Verifies caller_id exists under the declared role to prevent spoofing.
     public CallerContext authenticate(String rawCallerId, String rawRole) {
         Role role = Role.parse(rawRole);
         if (rawCallerId == null || rawCallerId.isBlank()) {
@@ -69,17 +61,13 @@ public class AuthService {
         return new CallerContext(callerId, role, allowed);
     }
 
-    /**
-     * Authorizes access to a single student record.
-     * If a non-ID name matches multiple students this caller is allowed to see
-     * (e.g. coach C02 passing "Aarav"), returns {@code needs_clarification} instead of guessing.
-     */
     public Student requireStudentAccess(CallerContext caller, String rawStudentId) {
         if (rawStudentId == null || rawStudentId.isBlank()) {
             throw ToolException.invalidRequest("Missing required argument 'student_id'.");
         }
         String normalized = DataStore.normalizeId(rawStudentId);
 
+        // If a caller passes a name that matches multiple allowed students (e.g. two Aaravs), ask instead of guessing.
         if (!STUDENT_ID_PATTERN.matcher(normalized).matches()) {
             String query = rawStudentId.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
             List<Student> matches = new ArrayList<>();
@@ -113,10 +101,7 @@ public class AuthService {
         return student;
     }
 
-    /**
-     * Authorizes access to a session BEFORE checking session status or dates,
-     * so unauthorized callers cannot probe another student's session state.
-     */
+    // Auth runs before status/date checks so callers can't probe other students' session state.
     public SessionRecord requireSessionAccess(CallerContext caller, String rawSessionId) {
         if (rawSessionId == null || rawSessionId.isBlank()) {
             throw ToolException.invalidRequest("Missing required argument 'session_id'.");
@@ -132,7 +117,7 @@ public class AuthService {
         return session;
     }
 
-    /** Internal FAQs (F020, F021) and internal session notes are strictly coach-only. */
+    // Internal FAQs (F020, F021) and session internal_note are coach-only.
     public boolean canViewInternalContent(CallerContext caller) {
         return caller.role() == Role.COACH;
     }

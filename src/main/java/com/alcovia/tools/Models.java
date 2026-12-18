@@ -6,9 +6,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-/**
- * Domain records and strict role enum used across the tool layer.
- */
 public final class Models {
 
     private Models() {

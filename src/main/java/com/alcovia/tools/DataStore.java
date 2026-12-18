@@ -37,11 +37,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Loads, cleans, normalizes, and holds the dataset in memory.
- * All time logic uses {@code meta.json}'s {@code now}, never the system clock.
- * All mutating operations and {@link #reset()} are synchronized on this store.
- */
+// Uses meta.json's 'now' instead of the system clock for all time checks.
 @Component
 public class DataStore {
 
@@ -215,7 +211,7 @@ public class DataStore {
         return map;
     }
 
-    /** Cross-checks parent->student links against students.json so one-sided stale links never grant access. */
+    // Cross-checks links against students.json so stale one-sided entries never grant access.
     private Map<String, Parent> loadParents(Map<String, Student> loadedStudents) {
         Map<String, Parent> map = new LinkedHashMap<>();
         for (JsonNode n : readJson("parents.json")) {
@@ -233,7 +229,7 @@ public class DataStore {
         return map;
     }
 
-    /** Cross-checks coach->student links against students.json so one-sided stale links never grant access. */
+    // Cross-checks links against students.json so stale one-sided entries never grant access.
     private Map<String, Coach> loadCoaches(Map<String, Student> loadedStudents) {
         Map<String, Coach> map = new LinkedHashMap<>();
         for (JsonNode n : readJson("coaches.json")) {
@@ -274,7 +270,7 @@ public class DataStore {
         return map;
     }
 
-    /** Deduplicates sessions by session_id (e.g. duplicate S057) and normalizes timestamps to Asia/Kolkata. */
+    // S057 appears twice in sessions.json; keep the first and normalize timestamps to meta.json timezone.
     private Map<String, SessionRecord> loadSessions() {
         Map<String, SessionRecord> map = new LinkedHashMap<>();
         for (JsonNode n : readJson("sessions.json")) {
@@ -301,7 +297,7 @@ public class DataStore {
         return map;
     }
 
-    /** Normalizes lowercase student_ids (L010: st003) and DD/MM/YYYY dates (L006, L023, L042). */
+    // Normalizes lowercase student_ids (L010: st003) and DD/MM/YYYY dates (L006, L023, L042).
     private Map<String, List<ProgressLog>> loadProgressLogs() {
         Map<String, List<ProgressLog>> map = new LinkedHashMap<>();
         for (JsonNode n : readJson("progress_logs.json")) {
@@ -322,7 +318,7 @@ public class DataStore {
         return map;
     }
 
-    /** Deduplicates FAQs asking the same question, keeping only the latest updated_at entry. */
+    // Keeps only the newest updated_at entry when a policy FAQ is superseded by the same question.
     private List<Faq> loadFaqs() {
         Map<String, Faq> latestByQuestion = new LinkedHashMap<>();
         for (JsonNode n : readJson("faqs.json")) {
@@ -359,10 +355,7 @@ public class DataStore {
         return raw == null ? "" : raw.trim().toUpperCase(Locale.ROOT);
     }
 
-    /**
-     * Trims and collapses whitespace, and capitalizes word starts without
-     * altering internal uppercase letters (preserves "D'Souza").
-     */
+    // Capitalizes word starts without lowercasing internal caps (preserves "D'Souza").
     public static String normalizeDisplayName(String raw) {
         if (raw == null) {
             return "";
@@ -383,7 +376,7 @@ public class DataStore {
         return sb.toString();
     }
 
-    /** Parses dataset dates in ISO (YYYY-MM-DD) or Indian (DD/MM/YYYY) format. */
+    // Some dataset logs use DD/MM/YYYY instead of ISO YYYY-MM-DD.
     private static LocalDate parseDataDate(String raw) {
         String s = raw.trim();
         try {

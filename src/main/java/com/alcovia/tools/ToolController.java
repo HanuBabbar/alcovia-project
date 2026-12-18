@@ -14,14 +14,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Thin HTTP layer exposing:
- * <ul>
- *   <li>{@code GET /tools} — tool catalog with descriptions and JSON schemas</li>
- *   <li>{@code POST /tools/{toolName}} — execute a tool call</li>
- *   <li>{@code POST /reset} — restore original dataset and clear actions_log.jsonl</li>
- * </ul>
- */
 @RestController
 public class ToolController {
 

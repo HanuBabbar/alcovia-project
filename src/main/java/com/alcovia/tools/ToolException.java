@@ -1,9 +1,5 @@
 package com.alcovia.tools;
 
-/**
- * Domain exception mapped directly to the API error envelope:
- * {@code {"ok": false, "error": {"code": "...", "message": "..."}}}.
- */
 public class ToolException extends RuntimeException {
 
     public enum ErrorCode {
